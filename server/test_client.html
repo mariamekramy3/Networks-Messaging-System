@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Test Client</title>
+  <style>
+    body { font-family: sans-serif; padding: 12px; }
+    input, button { font-size: 16px; padding: 8px; margin: 4px 0; }
+    #log { border: 1px solid #ccc; height: 250px; overflow-y: auto; padding: 8px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h3>Test client</h3>
+  <input id="token" placeholder="User number 1-4" size="14">
+  <button onclick="connect()">Connect</button>
+  <div id="status">Not connected</div>
+  <input id="text" placeholder="Type a message" size="24">
+  <button onclick="sendMsg()">Send</button>
+  <div id="log"></div>
+<script>
+  let ws;
+  const log = (t) => {
+    const d = document.getElementById("log");
+    d.innerHTML += t + "<br>"; d.scrollTop = d.scrollHeight;
+  };
+  function connect() {
+    const token = document.getElementById("token").value;
+    ws = new WebSocket(`ws://${location.host}/ws?token=${token}`);
+    ws.onopen = () => document.getElementById("status").textContent = "Connected";
+    ws.onclose = () => document.getElementById("status").textContent = "Disconnected";
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.type === "NEW_MESSAGE") log(`<b>${m.sender_name}:</b> ${m.content}`);
+      else if (m.type === "ACK") log(`<i>sent (id ${m.message_id})</i>`);
+      else if (m.type === "ERROR") log(`<span style="color:red">${m.code}: ${m.detail}</span>`);
+    };
+  }
+  function sendMsg() {
+    const input = document.getElementById("text");
+    ws.send(JSON.stringify({
+      type: "SEND_MESSAGE",
+      client_message_id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()),
+      conversation_id: 1,
+      content: input.value
+    }));
+    input.value = "";
+  }
+</script>
+</body>
+</html>

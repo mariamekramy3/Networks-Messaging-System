@@ -18,23 +18,49 @@
   <button onclick="sendMsg()">Send</button>
   <div id="log"></div>
 <script>
-  let ws;
+  let ws, myToken, lastId = 0;
+  const seen = new Set();
+
   const log = (t) => {
     const d = document.getElementById("log");
     d.innerHTML += t + "<br>"; d.scrollTop = d.scrollHeight;
   };
+  const storeKey = () => "last_id_" + myToken;
+  function loadLastId() {
+    try { return parseInt(localStorage.getItem(storeKey())) || 0; } catch (e) { return 0; }
+  }
+  function saveLastId() {
+    try { localStorage.setItem(storeKey(), String(lastId)); } catch (e) {}
+  }
+
+  function showMessage(m) {
+    if (seen.has(m.message_id)) return;   // skip duplicates
+    seen.add(m.message_id);
+    log(`<b>${m.sender_name}:</b> ${m.content}`);
+    if (m.message_id > lastId) { lastId = m.message_id; saveLastId(); }
+  }
+
   function connect() {
-    const token = document.getElementById("token").value;
-    ws = new WebSocket(`ws://${location.host}/ws?token=${token}`);
-    ws.onopen = () => document.getElementById("status").textContent = "Connected";
+    myToken = document.getElementById("token").value;
+    lastId = loadLastId();
+    ws = new WebSocket(`ws://${location.host}/ws?token=${myToken}`);
+    ws.onopen = () => {
+      document.getElementById("status").textContent = "Connected";
+      ws.send(JSON.stringify({ type: "SYNC", last_message_id: lastId }));  // auto-sync
+    };
     ws.onclose = () => document.getElementById("status").textContent = "Disconnected";
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
-      if (m.type === "NEW_MESSAGE") log(`<b>${m.sender_name}:</b> ${m.content}`);
+      if (m.type === "NEW_MESSAGE") showMessage(m);
+      else if (m.type === "SYNC_RESULT") {
+        if (m.messages.length) log(`<i>synced ${m.messages.length} missed message(s)</i>`);
+        m.messages.forEach(showMessage);
+      }
       else if (m.type === "ACK") log(`<i>sent (id ${m.message_id})</i>`);
       else if (m.type === "ERROR") log(`<span style="color:red">${m.code}: ${m.detail}</span>`);
     };
   }
+
   function sendMsg() {
     const input = document.getElementById("text");
     ws.send(JSON.stringify({

@@ -19,6 +19,23 @@ def get_conversation_members(conversation_id: int) -> list[int]:
     return [1, 2, 3, 4]
 
 
+def get_missed_messages(user_id: int, last_message_id: int) -> list[dict]:
+    """TEMP: returns messages from others with id > last_message_id, oldest first."""
+    missed = []
+    for m in _messages:
+        if m["message_id"] > last_message_id and m["sender_id"] != user_id:
+            missed.append({
+                "type": "NEW_MESSAGE",
+                "message_id": m["message_id"],
+                "conversation_id": m["conversation_id"],
+                "sender_id": m["sender_id"],
+                "sender_name": f"user{m['sender_id']}",
+                "content": m["content"],
+                "timestamp": m["timestamp"],
+            })
+    return missed
+
+
 def save_message(conversation_id, sender_id, content, client_message_id) -> dict:
     key = (sender_id, client_message_id)
     if key in _seen:

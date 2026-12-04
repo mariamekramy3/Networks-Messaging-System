@@ -4,7 +4,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from server.connection_manager import manager
 from server.message_service import authenticate_user, process_message
-
+from server.metrics import metrics
 router = APIRouter()
 
 
@@ -19,6 +19,7 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
 
     user_id = user["user_id"]
     await manager.connect(user_id, ws)
+    metrics.record_connection()
     try:
         while True:
             raw = await ws.receive_text()

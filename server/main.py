@@ -2,7 +2,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
-
+from server.message_service import get_metrics
 from server.websocket_protocol import router as ws_router
 
 app = FastAPI(title="Real-Time Messaging Server")
@@ -18,3 +18,8 @@ def root():
 def test_page():
     # Temporary page for testing; Student 3 builds the real UI
     return FileResponse(Path(__file__).parent / "test_client.html")
+
+@app.get("/metrics")
+def metrics_endpoint():
+    # Temporary: Student 4 will build the real /api/metrics later
+    return get_metrics()

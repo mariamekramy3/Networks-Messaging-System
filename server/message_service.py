@@ -1,6 +1,8 @@
+import time
 from datetime import datetime, timezone
 
 from server.connection_manager import manager
+from server.metrics import metrics
 
 # ---------- TEMP stand-ins for Student 2's database (replace later) ----------
 _messages: list[dict] = []
@@ -32,6 +34,10 @@ def save_message(conversation_id, sender_id, content, client_message_id) -> dict
 # -----------------------------------------------------------------------------
 
 
+def get_metrics() -> dict:
+    return metrics.snapshot(manager.count())
+
+
 async def notify_recipients(message: dict, member_ids: list[int]) -> None:
     for uid in member_ids:
         if uid != message["sender_id"]:
@@ -40,16 +46,20 @@ async def notify_recipients(message: dict, member_ids: list[int]) -> None:
 
 async def process_message(user_id: int, data: dict) -> dict:
     """Validate, save, ACK the sender, then deliver to the others."""
+    start = time.perf_counter()
+
     content = data.get("content")
     conv_id = data.get("conversation_id")
     client_id = data.get("client_message_id")
 
     if not content or conv_id is None or not client_id:
+        metrics.record_error()
         return {"type": "ERROR", "code": "INVALID_FORMAT",
                 "detail": "content, conversation_id and client_message_id are required"}
 
     members = get_conversation_members(conv_id)
     if user_id not in members:
+        metrics.record_error()
         return {"type": "ERROR", "code": "NOT_A_MEMBER", "detail": "Not in this conversation"}
 
     saved = save_message(conv_id, user_id, content, client_id)  # save FIRST
@@ -58,10 +68,14 @@ async def process_message(user_id: int, data: dict) -> dict:
            "message_id": saved["message_id"], "timestamp": saved["timestamp"]}
     await manager.send_to_user(user_id, ack)  # then ACK
 
-    if not saved["duplicate"]:  # then deliver (never twice)
+    if saved["duplicate"]:
+        metrics.record_duplicate()
+    else:  # then deliver (never twice)
         message = {"type": "NEW_MESSAGE", "message_id": saved["message_id"],
                    "conversation_id": conv_id, "sender_id": user_id,
                    "sender_name": f"user{user_id}", "content": content,
                    "timestamp": saved["timestamp"]}
         await notify_recipients(message, members)
+        metrics.record_message((time.perf_counter() - start) * 1000)
+
     return ack

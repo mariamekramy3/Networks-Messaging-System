@@ -2,11 +2,13 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from server.message_service import get_metrics
 from server.websocket_protocol import router as ws_router
 
 app = FastAPI(title="Real-Time Messaging Server")
 app.include_router(ws_router)
+app.mount("/app", StaticFiles(directory=Path(__file__).parent.parent / "client", html=True), name="client")
 
 
 @app.get("/")
@@ -23,3 +25,4 @@ def test_page():
 def metrics_endpoint():
     # Temporary: Student 4 will build the real /api/metrics later
     return get_metrics()
+

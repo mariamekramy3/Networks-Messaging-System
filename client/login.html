@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">      <!-- Ensures the page scales correctly on different devices. -->
+  <title>Log in</title>     <!-- Sets the browser tab's title. --> 
+  <link rel="stylesheet" href="css/style.css">      <!-- load style.css from the css folder. -->
+</head>
+<body class="center">
+  <!-- TEMPORARY login: the server only knows fake tokens 1-4 for now.
+       When Student 2's real /api/login exists, this form will send a
+       username and password instead. -->
+  <form id="login" class="card">    <!-- element with id="login" -->
+    <h1>Log in</h1>
+    <label for="user">Choose a user</label>
+    <select id="user">      <!-- Dropdown menu for selecting a user -->
+      <option value="1">Mariam</option>
+      <option value="2">Maryam</option>
+      <option value="3">Sara</option>
+      <option value="4">Arwa</option>
+    </select>
+    <button type="submit">Log in</button>       <!-- Submit event button -->
+  </form>
+
+  <script src="js/auth.js"></script>        <!-- load and execute auth.js from the js folder -->
+  <script>
+    document.getElementById("login").addEventListener("submit", (e) => {        /* tells the current html doc to find the element with id="login" and wait for the submit event before executing the function */
+      e.preventDefault();       /* prevents the default action of the submit event, which is to reload the page */
+      const n = document.getElementById("user").value;
+      const token = n === "1" ? "Mariam"
+                  : n === "2" ? "Maryam"
+                  : n === "3" ? "Sara"
+                  : "Arwa";     /* finds the dropdown and gets the user's value (a string) */
+      saveSession(n, token);
+      location.href = "index.html";     /* redirect to chat page after saving the session */
+    });
+  </script>
+</body>
+</html>

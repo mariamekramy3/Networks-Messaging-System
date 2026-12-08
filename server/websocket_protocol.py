@@ -38,8 +38,7 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
             msg_type = data.get("type")
             if msg_type == "SEND_MESSAGE":
                 result = await process_message(user_id, data)
-                if result["type"] == "ERROR":
-                    await manager.send_to_user(user_id, result)
+                await manager.send_to_user(user_id, result)
             elif msg_type == "SYNC":
                 last_id = data.get("last_message_id", 0)
                 if not isinstance(last_id, int) or last_id < 0:

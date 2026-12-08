@@ -1,0 +1,133 @@
+/* style.css - mobile-first styles for the chat client. */
+
+/* root targets the <html></html> element + where CSS variables are defined to be used everywhere. */
+:root {
+  --bg: #a48ea5;        /* creates a variable called --bg and assigns it a color. */
+  --panel: #f0e4d6;
+  --ink: #523015;
+  --muted: #5d6b78;
+  --line: #d2b819;
+  --accent: #37676b;
+  --ok: #15803d;
+  --warn: #b45309;
+  --bad: #b91c1c;
+}
+/* old colors
+:root {
+  --bg: #e9edf1;       
+  --panel: #ffffff;
+  --ink: #14202b;
+  --muted: #5d6b78;
+  --line: #d5dce3;
+  --accent: #0f766e;
+  --ok: #15803d;
+  --warn: #b45309;
+  --bad: #b91c1c;
+}
+*/
+
+* { box-sizing: border-box; }       /* universally uses border-box (padding + border included in dimensions) */
+
+html, body {
+  height: 100%;
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);        /* var() tells CSS to retrieve the value stored in that variable. */
+  color: var(--ink);
+}
+
+button {
+  font: inherit;        /* inherit font from parent element */
+  font-size: 16px;
+  padding: 10px 16px;
+  border: 0;        /* remove default border */
+  border-radius: 10px;      /* rounded corners */
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;      /* cursor becomes a hand when hovering over button */
+}
+button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--line); padding: 6px 12px; }       /* for <button class="secondary"> */
+button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ----- chat screen ----- */
+
+.app {
+  display: flex;        /* arrange children in a row (default) or column (with flex-direction: column) */
+  flex-direction: column;
+  height: 100dvh;       /* 100% of the dynamic viewport height, to occupy full height even on mobile browsers that hide the address bar */
+  max-width: 640px;
+  margin: 0 auto;
+  background: var(--panel);
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  padding-top: calc(10px + env(safe-area-inset-top, 0px));      /* safe area is the region where content can be displayed without being obstructed by system interface elements on mobile phones; a browser-defined value inserted by env() */
+  border-bottom: 1px solid var(--line);     /* border only to the bottom of the header to separate header from messages */
+}
+
+.status { margin-left: 8px; font-size: 13px; color: var(--muted); }     /* targets elements with the class status */
+.status::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
+.status.connected::before { background: var(--ok); }
+.status.connecting::before { background: var(--warn); }
+.status.disconnected::before { background: var(--bad); }
+
+#messages {     /* targets an ID called messages for messages container */
+  flex: 1;      /* flex: 1 means "take up all available space" */
+  overflow-y: auto;     /* scrollable vertically if content exceeds container height */
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg);
+}
+
+.msg {
+  max-width: 82%;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: var(--panel);
+  white-space: pre-wrap;       /* keep line breaks and spaces exactly as typed */
+  overflow-wrap: anywhere;     /* long words never push the page sideways */
+}
+.msg.mine { align-self: flex-end; background: var(--accent); color: #fff; }     /* moves message right */
+.msg.theirs { align-self: flex-start; }     /* moves message left */
+.msg.pending { opacity: 0.55; }
+.who { font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 2px; }       /* styles sender's name */
+
+.composer {
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
+}
+textarea {
+  flex: 1;
+  font: inherit;
+  font-size: 16px;             /* 16px stops iPhones zooming in when typing */
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  resize: none;
+  max-height: 120px;
+}
+
+/* ----- login screen ----- */
+
+body.center { display: grid; place-items: center; padding: 16px; }
+.card {
+  width: 100%;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 24px;
+  background: var(--panel);
+  border-radius: 14px;
+}
+.card h1 { margin: 0 0 4px; font-size: 22px; }      /* Select every <h1> element that exists inside an element with the class card */
+select { font: inherit; font-size: 16px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }       /* A select element is a dropdown menu */

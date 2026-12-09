@@ -1,13 +1,44 @@
 import time
 from datetime import datetime, timezone
-
+from server.group_service import get_group_members
 from server.connection_manager import manager
 from server.metrics import metrics
+import asyncio
 
 # ---------- TEMP stand-ins for Student 2's database (replace later) ----------
 _messages: list[dict] = []
 _seen: dict[tuple, dict] = {}
+# Shared notification system for HTTP long polling
+_poll_conditions: dict[int, asyncio.Condition] = {}
+_poll_versions: dict[int, int] = {}
 
+
+def get_poll_condition(user_id: int) -> asyncio.Condition:
+    if user_id not in _poll_conditions:
+        _poll_conditions[user_id] = asyncio.Condition()
+        _poll_versions[user_id] = 0
+
+    return _poll_conditions[user_id]
+
+
+def get_poll_version(user_id: int) -> int:
+    get_poll_condition(user_id)
+    return _poll_versions[user_id]
+
+# Track HTTP clients that have recently used long polling
+_http_clients: dict[int, float] = {}
+
+
+def record_http_client(user_id: int) -> None:
+    _http_clients[user_id] = time.time()
+
+async def notify_pollers(member_ids: list[int]) -> None:
+    for user_id in member_ids:
+        condition = get_poll_condition(user_id)
+
+        async with condition:
+            _poll_versions[user_id] += 1
+            condition.notify_all()
 
 def authenticate_user(token: str):
     if token in {"1", "2", "3", "4"}:
@@ -16,14 +47,24 @@ def authenticate_user(token: str):
 
 
 def get_conversation_members(conversation_id: int) -> list[int]:
+    group_members = get_group_members(conversation_id)
+
+    if group_members is not None:
+        return group_members
+
+    # Temporary fallback for conversations not yet connected to the database
     return [1, 2, 3, 4]
 
 
 def get_missed_messages(user_id: int, last_message_id: int) -> list[dict]:
-    """TEMP: returns messages from others with id > last_message_id, oldest first."""
     missed = []
+
     for m in _messages:
-        if m["message_id"] > last_message_id and m["sender_id"] != user_id:
+        if (
+            m["message_id"] > last_message_id
+            and m["sender_id"] != user_id
+            and user_id in get_conversation_members(m["conversation_id"])
+        ):
             missed.append({
                 "type": "NEW_MESSAGE",
                 "message_id": m["message_id"],
@@ -33,6 +74,7 @@ def get_missed_messages(user_id: int, last_message_id: int) -> list[dict]:
                 "content": m["content"],
                 "timestamp": m["timestamp"],
             })
+
     return missed
 
 
@@ -61,7 +103,11 @@ async def notify_recipients(message: dict, member_ids: list[int]) -> None:
             await manager.send_to_user(uid, message)
 
 
-async def process_message(user_id: int, data: dict) -> dict:
+async def process_message(
+    user_id: int,
+    data: dict,
+    send_ws_ack: bool = True
+) -> dict:
     """Validate, save, ACK the sender, then deliver to the others."""
     start = time.perf_counter()
 
@@ -83,7 +129,8 @@ async def process_message(user_id: int, data: dict) -> dict:
 
     ack = {"type": "ACK", "client_message_id": client_id,
            "message_id": saved["message_id"], "timestamp": saved["timestamp"]}
-    await manager.send_to_user(user_id, ack)  # then ACK
+    if send_ws_ack:
+        await manager.send_to_user(user_id, ack)
 
     if saved["duplicate"]:
         metrics.record_duplicate()
@@ -92,6 +139,7 @@ async def process_message(user_id: int, data: dict) -> dict:
                    "conversation_id": conv_id, "sender_id": user_id,
                    "sender_name": f"user{user_id}", "content": content,
                    "timestamp": saved["timestamp"]}
+        await notify_pollers(members)
         await notify_recipients(message, members)
         metrics.record_message((time.perf_counter() - start) * 1000)
 

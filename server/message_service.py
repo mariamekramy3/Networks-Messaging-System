@@ -4,51 +4,14 @@ from datetime import datetime, timezone
 from server.connection_manager import manager
 from server.metrics import metrics
 from server.notifier import notifier
+from server.auth import authenticate_user
 
-# ---------- TEMP stand-ins for Student 2's database (replace later) ----------
-_messages: list[dict] = []
-_seen: dict[tuple, dict] = {}
-
-
-def authenticate_user(token: str):
-    if token in {"1", "2", "3", "4"}:
-        return {"user_id": int(token), "username": f"user{token}"}
-    return None
-
-
-def get_conversation_members(conversation_id: int) -> list[int]:
-    return [1, 2, 3, 4]
-
-
-def get_missed_messages(user_id: int, last_message_id: int) -> list[dict]:
-    """TEMP: returns messages from others with id > last_message_id, oldest first."""
-    missed = []
-    for m in _messages:
-        if m["message_id"] > last_message_id and m["sender_id"] != user_id:
-            missed.append({
-                "type": "NEW_MESSAGE",
-                "message_id": m["message_id"],
-                "conversation_id": m["conversation_id"],
-                "sender_id": m["sender_id"],
-                "sender_name": f"user{m['sender_id']}",
-                "content": m["content"],
-                "timestamp": m["timestamp"],
-            })
-    return missed
-
-
-def save_message(conversation_id, sender_id, content, client_message_id) -> dict:
-    key = (sender_id, client_message_id)
-    if key in _seen:
-        return {**_seen[key], "duplicate": True}
-    result = {
-        "message_id": len(_messages) + 1,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
-    _messages.append({**result, "conversation_id": conversation_id,
-                      "sender_id": sender_id, "content": content})
-    _seen[key] = result
-    return {**result, "duplicate": False}
+from server.repositories import (
+    get_conversation_members,
+    get_missed_messages,
+    save_message,
+    get_username
+)
 # -----------------------------------------------------------------------------
 
 
@@ -75,10 +38,21 @@ async def process_message(user_id: int, data: dict) -> dict:
     conv_id = data.get("conversation_id")
     client_id = data.get("client_message_id")
 
-    if not content or conv_id is None or not client_id:
+    if (
+    not isinstance(content, str)
+    or not content.strip()
+    or type(conv_id) is not int
+    or conv_id <= 0
+    or not isinstance(client_id, str)
+    or not client_id.strip()
+    ):
         metrics.record_error()
-        return {"type": "ERROR", "code": "INVALID_FORMAT",
-                "detail": "content, conversation_id and client_message_id are required"}
+
+        return {
+            "type": "ERROR",
+            "code": "INVALID_FORMAT",
+            "detail": "Invalid content, conversation_id or client_message_id"
+        }
 
     members = get_conversation_members(conv_id)
     if user_id not in members:
@@ -95,7 +69,7 @@ async def process_message(user_id: int, data: dict) -> dict:
     else:  # deliver (never twice)
         message = {"type": "NEW_MESSAGE", "message_id": saved["message_id"],
                    "conversation_id": conv_id, "sender_id": user_id,
-                   "sender_name": f"user{user_id}", "content": content,
+                   "sender_name": get_username(user_id), "content": content,
                    "timestamp": saved["timestamp"]}
         await notify_recipients(message, members)
         metrics.record_message((time.perf_counter() - start) * 1000)

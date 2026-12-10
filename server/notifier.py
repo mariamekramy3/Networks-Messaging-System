@@ -23,5 +23,12 @@ class Notifier:
         for ev in list(self._waiters.get(user_id, ())):
             ev.set()
 
-
+    def count(self) -> int:
+        return sum(len(waiters) for waiters in self._waiters.values())
+    def active_user_ids(self) -> set[int]:
+        return {
+            user_id
+            for user_id, waiters in self._waiters.items()
+            if waiters
+        }
 notifier = Notifier()

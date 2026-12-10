@@ -1,47 +1,64 @@
-from pathlib import Path        # Path helps work with file and folder locations, like "the folder this file lives in".
-from fastapi import FastAPI     # FastAPI is the main tool that turns Python code into a web server.
-from fastapi.responses import FileResponse      # FileResponse lets the server answer a request by sending back a file (here, an HTML page).
-from fastapi.staticfiles import StaticFiles     # StaticFiles lets the server hand out a whole folder of files (HTML, CSS, JS) without writing code for each one.
-from server.monitoring_api import router as monitoring_router
 
-from server.message_service import get_metrics      # Brings in the get_metrics function from Student 1's message_service.py. It returns the server's statistics.
-from server.websocket_protocol import router as ws_router       # Brings in the WebSocket part from websocket_protocol.py.
-from fastapi import Request
+from pathlib import Path
 
-from fastapi.responses import JSONResponse
-
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
 
 from server.database import init_db
-
 from server.auth import (
     router as auth_router,
     APIError,
     authenticate_user
 )
-app = FastAPI(title="Real-Time Messaging Server")       # Creates the server and stores it in a variable called app.
-app.include_router(ws_router)       # Plugs the WebSocket part into the server. This is how phones can connect to /ws and chat.
+from server.http_protocol import router as http_router
+from server.websocket_protocol import router as ws_router
+from server.monitoring_api import router as monitoring_router
+from server.message_service import get_metrics
+
+
+app = FastAPI(title="Real-Time Messaging Server")
+
+# Initialize the database
 init_db()
+
+# Register application routers
+app.include_router(ws_router)
 app.include_router(auth_router)
-app.mount("/app", StaticFiles(directory=Path(__file__).parent.parent / "client", html=True), name="client")
-# app.mount("/app", ...): attach something at the address /app.
-# html=True: if someone opens a folder address, show its index.html
+app.include_router(http_router)
+app.include_router(monitoring_router)
+
+# Serve the client application
+app.mount(
+    "/app",
+    StaticFiles(
+        directory=Path(__file__).parent.parent / "client",
+        html=True
+    ),
+    name="client"
+)
 
 
 @app.get("/")
 def root():
-    return {"status": "running", "message": "Messaging server is up"}
+    return {
+        "status": "running",
+        "message": "Messaging server is up"
+    }
 
 
 @app.get("/test")
 def test_page():
-    # Temporary page for testing; Student 3 builds the real UI
-    return FileResponse(Path(__file__).parent / "test_client.html")
+    return FileResponse(
+        Path(__file__).parent / "test_client.html"
+    )
+
 
 @app.get("/metrics")
 def metrics_endpoint():
-    # Temporary: Student 4 will build the real /api/metrics later
     return get_metrics()
+
 
 @app.exception_handler(APIError)
 async def api_error_handler(
@@ -72,6 +89,7 @@ async def validation_error_handler(
         }
     )
 
+
 @app.middleware("http")
 async def check_api_authentication(
     request: Request,
@@ -86,10 +104,7 @@ async def check_api_authentication(
     }
 
     if path.startswith("/api/") and path not in public_routes:
-
-        authorization = request.headers.get(
-            "Authorization", ""
-        )
+        authorization = request.headers.get("Authorization", "")
 
         if (
             not authorization.startswith("Bearer ")

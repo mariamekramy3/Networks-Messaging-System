@@ -66,3 +66,12 @@ tests/                     Automated tests and benchmark
 ```bash
 pytest tests/
 ```
+
+## HTTP Long Polling and Monitoring
+
+The messaging system supports HTTP long polling to allow clients to receive new messages without continuously sending requests.
+
+- Clients can wait up to 25 seconds for new messages.
+- A notification mechanism wakes waiting clients when new messages arrive.
+- The system checks for messages before and after subscribing to notifications to reduce missed-message race conditions.
+- The `/api/metrics` endpoint provides monitoring information, including active connections, message counts, processing time, errors, and connected clients.

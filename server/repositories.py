@@ -416,3 +416,67 @@ def get_missed_messages(user_id, last_message_id):
         )).fetchall()
 
         return [dict(row) for row in rows]
+
+def create_group(name, member_ids, creator_id):
+    """Create a persistent group and include its creator."""
+
+    if not isinstance(name, str) or not name.strip():
+        return None
+
+    if not isinstance(member_ids, list):
+        return None
+
+    if any(type(uid) is not int for uid in member_ids):
+        return None
+
+    members = sorted(set([creator_id] + member_ids))
+
+    if len(members) < 2:
+        return None
+
+    with database_connection() as conn:
+
+        for uid in members:
+            exists = conn.execute("""
+                SELECT user_id
+                FROM users
+                WHERE user_id = ?
+            """, (uid,)).fetchone()
+
+            if exists is None:
+                return None
+
+        cursor = conn.execute("""
+            INSERT INTO conversations (
+                type, name, created_by
+            )
+            VALUES ('group', ?, ?)
+        """, (name.strip(), creator_id))
+
+        conversation_id = cursor.lastrowid
+
+        conn.executemany("""
+            INSERT INTO conversation_members (
+                conversation_id, user_id
+            )
+            VALUES (?, ?)
+        """, [
+            (conversation_id, uid)
+            for uid in members
+        ])
+
+        return _conversation_object(
+            conn,
+            conversation_id,
+            creator_id
+        )
+
+
+def get_user_groups(user_id):
+    """return all group conversations belonging to a user"""
+
+    return [
+        conversation
+        for conversation in get_conversations(user_id)
+        if conversation["type"] == "group"
+    ]

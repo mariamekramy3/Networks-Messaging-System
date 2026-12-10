@@ -38,10 +38,21 @@ async def process_message(user_id: int, data: dict) -> dict:
     conv_id = data.get("conversation_id")
     client_id = data.get("client_message_id")
 
-    if not content or conv_id is None or not client_id:
+    if (
+    not isinstance(content, str)
+    or not content.strip()
+    or type(conv_id) is not int
+    or conv_id <= 0
+    or not isinstance(client_id, str)
+    or not client_id.strip()
+    ):
         metrics.record_error()
-        return {"type": "ERROR", "code": "INVALID_FORMAT",
-                "detail": "content, conversation_id and client_message_id are required"}
+
+    return {
+        "type": "ERROR",
+        "code": "INVALID_FORMAT",
+        "detail": "Invalid content, conversation_id or client_message_id"
+    }
 
     members = get_conversation_members(conv_id)
     if user_id not in members:

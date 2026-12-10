@@ -365,3 +365,51 @@ def test_database_persistence(client):
     )
 
     assert authenticated["user_id"] == user["user_id"]
+
+def test_message_persistence(client):
+
+    alice = register_user(client, "Alice")
+    bob = register_user(client, "Bob")
+
+    session = login_user(client, "Alice")
+
+    conversation_id = private_chat(
+        client,
+        session["token"],
+        bob["user_id"]
+    )
+
+    client_id = str(uuid.uuid4())
+
+    saved = save_message(
+        conversation_id,
+        alice["user_id"],
+        "Persistent message",
+        client_id
+    )
+
+    database.init_db()
+
+    history = get_history(
+        bob["user_id"],
+        conversation_id
+    )
+
+    assert len(history) == 1
+
+    assert history[0]["content"] == "Persistent message"
+
+    assert history[0]["message_id"] == saved["message_id"]
+
+    repeated = save_message(
+        conversation_id,
+        alice["user_id"],
+        "Persistent message",
+        client_id
+    )
+
+    assert repeated["duplicate"] is True
+
+    assert repeated["message_id"] == saved["message_id"]
+
+    assert repeated["timestamp"] == saved["timestamp"]

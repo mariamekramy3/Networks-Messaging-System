@@ -48,11 +48,11 @@ async def process_message(user_id: int, data: dict) -> dict:
     ):
         metrics.record_error()
 
-    return {
-        "type": "ERROR",
-        "code": "INVALID_FORMAT",
-        "detail": "Invalid content, conversation_id or client_message_id"
-    }
+        return {
+            "type": "ERROR",
+            "code": "INVALID_FORMAT",
+            "detail": "Invalid content, conversation_id or client_message_id"
+        }
 
     members = get_conversation_members(conv_id)
     if user_id not in members:

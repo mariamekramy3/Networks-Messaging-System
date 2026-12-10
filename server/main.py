@@ -2,6 +2,8 @@ from pathlib import Path        # Path helps work with file and folder locations
 from fastapi import FastAPI     # FastAPI is the main tool that turns Python code into a web server.
 from fastapi.responses import FileResponse      # FileResponse lets the server answer a request by sending back a file (here, an HTML page).
 from fastapi.staticfiles import StaticFiles     # StaticFiles lets the server hand out a whole folder of files (HTML, CSS, JS) without writing code for each one.
+from server.monitoring_api import router as monitoring_router
+
 from server.message_service import get_metrics      # Brings in the get_metrics function from Student 1's message_service.py. It returns the server's statistics.
 from server.websocket_protocol import router as ws_router       # Brings in the WebSocket part from websocket_protocol.py.
 from fastapi import Request

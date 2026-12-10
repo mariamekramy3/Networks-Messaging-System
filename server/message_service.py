@@ -72,6 +72,7 @@ async def process_message(user_id: int, data: dict) -> dict:
                    "conversation_id": conv_id, "sender_id": user_id,
                    "sender_name": sender_name, "content": content,
                    "timestamp": saved["timestamp"]}
+        await notify_pollers(members)
         await notify_recipients(message, members)
         metrics.record_message((time.perf_counter() - start) * 1000)
 

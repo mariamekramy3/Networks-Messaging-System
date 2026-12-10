@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Register</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="center">
+  <form id="register" class="card">
+    <h1>Create account</h1>
+    <label for="username">Username</label>
+    <input id="username" type="text" autocomplete="username" autocapitalize="none" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="new-password" required>
+    <p id="error" class="error" role="alert"></p>     <!-- shows errors such as "username already taken" -->
+    <button type="submit">Register</button>
+    <p class="note">Already registered? <a href="login.html" class="link">Log in</a></p>
+  </form>
+
+  <script src="js/auth.js"></script>
+  <script>
+    document.getElementById("register").addEventListener("submit", async (e) => {
+      e.preventDefault();       /* stop the page from reloading */
+      const errorEl = document.getElementById("error");
+      errorEl.textContent = "";
+      const credentials = {     /* the username and password the user typed */
+        username: document.getElementById("username").value,
+        password: document.getElementById("password").value,
+      };
+      try {
+        await api("/register", { body: credentials });     /* create the account */
+        const d = await api("/login", { body: credentials });     /* then log in straight away with the same details */
+        saveSession(d.token, d.username, d.user_id);
+        location.href = "index.html";
+      } catch (err) {
+        errorEl.textContent = errorText(err);
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">      <!-- Ensures the page scales correctly on different devices. -->
+  <title>Log in</title>     <!-- Sets the browser tab's title. --> 
+  <link rel="stylesheet" href="css/style.css">      <!-- load style.css from the css folder. -->
+</head>
+<body class="center">
+  <form id="login" class="card">    <!-- element with id="login" -->
+    <h1>Log in</h1>
+    <label for="username">Username</label>
+    <input id="username" type="text" autocomplete="username" autocapitalize="none" required>     <!-- required: the browser won't submit an empty field -->
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>      <!-- type="password" hides what is typed -->
+    <p id="error" class="error" role="alert"></p>     <!-- empty until a login fails, then the script puts the message here -->
+    <button type="submit">Log in</button>       <!-- Submit event button -->
+    <p class="note">No account? <a href="register.html" class="link">Register</a></p>
+  </form>
+
+  <script src="js/auth.js"></script>        <!-- load and execute auth.js from the js folder -->
+  <script>
+    document.getElementById("login").addEventListener("submit", async (e) => {        /* wait for the submit event, then run this function (async because it waits for the server) */
+      e.preventDefault();       /* prevents the default action of the submit event, which is to reload the page */
+      const errorEl = document.getElementById("error");
+      errorEl.textContent = "";     /* clear any old error message */
+      try {
+        const d = await api("/login", {     /* send username and password to the server and wait for the reply */
+          body: {
+            username: document.getElementById("username").value,
+            password: document.getElementById("password").value,
+          },
+        });
+        saveSession(d.token, d.username, d.user_id);     /* the server's reply contains the token, username and user id */
+        location.href = "index.html";     /* redirect to chat page after saving the session */
+      } catch (err) {
+        errorEl.textContent = errorText(err);     /* wrong password, server down, etc: show the reason */
+      }
+    });
+  </script>
+</body>
+</html>

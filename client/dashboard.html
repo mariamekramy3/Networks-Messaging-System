@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Server monitor</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main class="page">
+    <header>
+      <div>
+        <strong>Server monitor</strong>
+        <span id="status" class="status connecting">connecting</span>
+      </div>
+      <a href="index.html" class="link">Back to chat</a>
+    </header>
+
+    <div id="tiles" class="tiles"></div>
+
+    <div class="chart">
+      <div class="label">Messages per second, last 60 readings</div>
+      <svg viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Messages per second">
+        <polyline id="line" points=""></polyline>
+      </svg>
+    </div>
+  </main>
+
+  <script src="js/dashboard.js"></script>
+</body>
+</html>

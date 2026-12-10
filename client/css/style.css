@@ -131,3 +131,50 @@ body.center { display: grid; place-items: center; padding: 16px; }
 }
 .card h1 { margin: 0 0 4px; font-size: 22px; }      /* Select every <h1> element that exists inside an element with the class card */
 select { font: inherit; font-size: 16px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }       /* A select element is a dropdown menu */
+
+/* ----- header extras (protocol selector, links) ----- */
+
+header { flex-wrap: wrap; gap: 8px; }       /* on narrow phones the header items wrap onto a second line instead of overflowing */
+.tools { display: flex; align-items: center; gap: 8px; }        /* the dropdown, Stats link and Log out button sit in a row */
+.tools select { padding: 6px 8px; font-size: 14px; }        /* smaller dropdown so it fits in the header */
+.link { color: var(--accent); font-size: 14px; }
+
+/* ----- screens, lists, forms ----- */
+
+[hidden] { display: none !important; }      /* .app uses display:flex, which would otherwise override the hidden attribute and keep the screen visible */
+
+.scroll { flex: 1; overflow-y: auto; padding: 0 12px 16px; }        /* the list screen's body: takes the free space and scrolls */
+h2 { font-size: 15px; font-weight: 600; color: var(--muted); margin: 16px 0 6px; }      /* "Chats" and "People" headings */
+.rows { list-style: none; margin: 0; padding: 0; }      /* remove the bullet points from the lists */
+.row {      /* one tappable row in a list */
+  display: flex; justify-content: space-between; align-items: center;       /* name on the left, badge on the right */
+  width: 100%; text-align: left;
+  background: transparent; color: var(--ink);
+  border-radius: 0; border-bottom: 1px solid var(--line); padding: 12px 4px;
+}
+.badge { background: var(--accent); color: #fff; border-radius: 999px; font-size: 12px; padding: 2px 8px; }     /* unread count bubble */
+.note { color: var(--muted); font-size: 14px; margin: 6px 0; }      /* small grey helper text */
+.error { color: var(--bad); font-size: 14px; min-height: 1.2em; margin: 0; }        /* red error text; min-height keeps the layout from jumping when it appears */
+details { margin-top: 20px; }
+summary { cursor: pointer; color: var(--accent); padding: 6px 0; }
+.choice { display: block; padding: 8px 0; }     /* one checkbox per line in the group form */
+input[type="text"], input[type="password"] {        /* text boxes in the login, register and group forms */
+  font: inherit; font-size: 16px; width: 100%;
+  padding: 10px; border: 1px solid var(--line); border-radius: 10px;
+}
+label { font-size: 14px; color: var(--muted); }
+
+/* ----- dashboard ----- */
+
+.page { max-width: 640px; margin: 0 auto; padding: 0 16px 16px; }       /* dashboard.html container */
+.tiles {        /* grid of number tiles */
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));      /* as many columns as fit, each at least 140px wide */
+  gap: 10px;
+  margin: 16px 0;
+}
+.tile, .chart { background: var(--panel); border-radius: 12px; padding: 12px; }
+.label { font-size: 13px; color: var(--muted); }
+.tile .value { font-size: 26px; font-weight: 600; margin-top: 4px; }
+.chart svg { width: 100%; height: 120px; display: block; margin-top: 8px; }
+.chart polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }       /* the messages-per-second line */

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Chat</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- Screen 1: your chats, the people list and group creation -->
+  <div class="app" id="list-view">
+    <header>
+      <div>
+        <strong id="me"></strong>
+        <span class="status status-live connecting">connecting</span>     <!-- chat.js updates every element with class status-live -->
+      </div>
+      <div class="tools">
+        <select id="protocol" aria-label="Protocol">     <!-- choose how messages travel: WebSocket or HTTP long polling -->
+          <option value="ws">WebSocket</option>
+          <option value="http">HTTP</option>
+        </select>
+        <a href="dashboard.html" class="link">Stats</a>
+        <button id="logout" type="button" class="secondary">Log out</button>
+      </div>
+    </header>
+    <div class="scroll">
+      <p id="list-note" class="error"></p>      <!-- errors from loading the lists appear here -->
+      <h2>Chats</h2>
+      <ul id="chats" class="rows"></ul>     <!-- chat.js fills this with your existing conversations -->
+      <h2>People</h2>
+      <ul id="people" class="rows"></ul>      <!-- chat.js fills this with every other user; tap one to chat -->
+      <details id="new-group">      <!-- a section that opens and closes when you tap "New group" -->
+        <summary>New group</summary>
+        <input id="group-name" type="text" placeholder="Group name">
+        <div id="group-members"></div>      <!-- groups.js adds one checkbox per user here -->
+        <p id="group-error" class="error"></p>
+        <button id="create-group" type="button">Create group</button>
+      </details>
+    </div>
+  </div>
+
+  <!-- Screen 2: one conversation (hidden until a chat is opened) -->
+  <div class="app" id="chat-view" hidden>
+    <header>
+      <div>
+        <button id="back" type="button" class="secondary">Back</button>
+        <strong id="chat-title"></strong>
+      </div>
+      <span class="status status-live connecting">connecting</span>
+    </header>
+
+    <div id="messages"></div>
+
+    <form id="composer" class="composer">
+      <textarea id="input" rows="1" placeholder="Type a message"></textarea>
+      <button type="submit">Send</button>
+    </form>
+  </div>
+
+  <!-- Order matters: later files use things defined in the earlier ones. -->
+  <script src="js/auth.js"></script>
+  <script src="js/websocket.js"></script>
+  <script src="js/http.js"></script>
+  <script src="js/groups.js"></script>
+  <script src="js/chat.js"></script>
+</body>
+</html>

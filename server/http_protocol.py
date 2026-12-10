@@ -1,16 +1,17 @@
+
 import asyncio
-from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel
+
+from fastapi import APIRouter, Header
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
 from server.group_service import create_group, get_user_groups
 from server.message_service import (
     authenticate_user,
     process_message,
     get_missed_messages,
-    get_poll_condition,
-    get_poll_version,
-    record_http_client
 )
+from server.notifier import notifier
 
 
 router = APIRouter()
@@ -27,7 +28,7 @@ async def send_http_message(
     message: MessageRequest,
     authorization: str | None = Header(default=None, alias="Authorization")
 ):
-    # 1. Check the authentication header
+    # 1. Check authentication header
     if not authorization or not authorization.startswith("Bearer "):
         return JSONResponse(
             status_code=401,
@@ -38,9 +39,8 @@ async def send_http_message(
             }
         )
 
+    # 2. Authenticate user
     token = authorization.removeprefix("Bearer ")
-
-    # 2. Authenticate the user
     user = authenticate_user(token)
 
     if user is None:
@@ -53,14 +53,13 @@ async def send_http_message(
             }
         )
 
-    # 3. Process the message using the shared messaging service
+    # 3. Process message using the shared messaging service
     result = await process_message(
         user["user_id"],
-        message.model_dump(),
-        send_ws_ack=False
+        message.model_dump()
     )
 
-    # 4. Handle errors returned by the messaging service
+    # 4. Handle errors
     if result["type"] == "ERROR":
         status_code = 403 if result["code"] == "NOT_A_MEMBER" else 400
 
@@ -69,7 +68,7 @@ async def send_http_message(
             content=result
         )
 
-    # 5. Return the acknowledgement through HTTP
+    # 5. Return acknowledgement
     return result
 
 
@@ -78,7 +77,7 @@ async def sync_messages(
     last_message_id: int = 0,
     authorization: str | None = Header(default=None, alias="Authorization")
 ):
-    # 1. Authenticate the user
+    # 1. Authenticate user
     if not authorization or not authorization.startswith("Bearer "):
         return JSONResponse(
             status_code=401,
@@ -102,7 +101,7 @@ async def sync_messages(
             }
         )
 
-    # 2. Validate the cursor
+    # 2. Validate cursor
     if last_message_id < 0:
         return JSONResponse(
             status_code=400,
@@ -114,32 +113,34 @@ async def sync_messages(
         )
 
     user_id = user["user_id"]
-    record_http_client(user_id)
 
-    # 3. Get the shared notification condition and current version
-    condition = get_poll_condition(user_id)
-    version = get_poll_version(user_id)
-
-    # 4. Check for messages immediately
+    # 3. Check for messages immediately
     messages = get_missed_messages(user_id, last_message_id)
 
     if messages:
         return {"messages": messages}
 
-    # 5. Wait for a new message, up to 25 seconds
+    # 4. Subscribe to notifications
+    event = notifier.subscribe(user_id)
+
     try:
-        async with condition:
-            # Check whether a notification arrived before we started waiting
-            if get_poll_version(user_id) == version:
-                await asyncio.wait_for(condition.wait(), timeout=25)
+        # Check again after subscribing to avoid missing a message
+        messages = get_missed_messages(user_id, last_message_id)
 
-    except asyncio.TimeoutError:
-        pass
+        if not messages:
+            try:
+                await asyncio.wait_for(event.wait(), timeout=25)
+            except asyncio.TimeoutError:
+                pass
 
-    # 6. Return any messages received while waiting
-    messages = get_missed_messages(user_id, last_message_id)
+        # 5. Return messages received while waiting
+        messages = get_missed_messages(user_id, last_message_id)
 
-    return {"messages": messages}
+        return {"messages": messages}
+
+    finally:
+        notifier.unsubscribe(user_id, event)
+
 
 class GroupRequest(BaseModel):
     name: str
@@ -151,6 +152,7 @@ async def create_group_endpoint(
     group: GroupRequest,
     authorization: str | None = Header(default=None, alias="Authorization")
 ):
+    # 1. Authenticate user
     if not authorization or not authorization.startswith("Bearer "):
         return JSONResponse(
             status_code=401,
@@ -174,6 +176,7 @@ async def create_group_endpoint(
             }
         )
 
+    # 2. Create group
     result = create_group(
         group.name,
         group.member_ids,
@@ -197,6 +200,7 @@ async def create_group_endpoint(
 async def list_groups_endpoint(
     authorization: str | None = Header(default=None, alias="Authorization")
 ):
+    # 1. Authenticate user
     if not authorization or not authorization.startswith("Bearer "):
         return JSONResponse(
             status_code=401,

@@ -1,249 +1,323 @@
-"""
-benchmark.py - measures the numbers for the report's performance section.
+"""Benchmark for the messaging server. Run it against a LIVE server.
 
-Needs a RUNNING server. Use a throw-away database so the benchmark users do not
-end up in your real one (PowerShell):
+    python tests/benchmark.py http://localhost:8000
 
-    $env:NETWORKS_DB_PATH = "$env:TEMP\bench.db"
-    python -m uvicorn server.main:app --port 8000
-
-then, in a second terminal, from the project root:
-
-    python tests/benchmark.py
-
-It prints three result tables to paste into the report:
-  1. Protocol comparison: time until the sender gets its ACK (WebSocket vs HTTP)
-  2. Delivery latency: send -> recipient receives it (WebSocket push vs HTTP long poll)
-  3. Scalability: 2, 5, 10 and 20 simultaneous WebSocket clients sending into one group
-
-Everything runs on one machine (localhost), so it measures server and protocol
-cost, not Wi-Fi distance. Say so in the report.
+Experiments (message size 100 bytes, one clock for sender and receiver):
+  1. Delivery latency: WebSocket vs HTTP long polling
+  2. Throughput with 2, 4 and 8 concurrent senders (WebSocket)
+  3. Delivery completion time: private chat vs group of 3 vs group of 5
+Prints markdown tables and writes docs/performance_results.csv.
 """
 import asyncio
+import csv
 import json
 import statistics
+import sys
 import time
 import uuid
+from pathlib import Path
 
 import httpx
 import websockets
 
-BASE = "http://127.0.0.1:8000"
-WS_BASE = "ws://127.0.0.1:8000"
-
-SAMPLES = 50                    # messages per protocol in tests 1 and 2
-CLIENT_COUNTS = [2, 5, 10, 20]  # simultaneous clients in test 3
-MESSAGES_PER_CLIENT = 20        # messages each client sends in test 3
-PAYLOAD = "x" * 100             # message size: 100 characters
+BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8000").rstrip("/")
+WS_BASE = BASE.replace("https://", "wss://").replace("http://", "ws://")
 PASSWORD = "bench-password-123"
+PAYLOAD = "x" * 100              # every message body is 100 bytes
+WARMUP = 3                       # discarded messages at the start of each run
+LATENCY_SAMPLES = 50
+GROUP_SAMPLES = 20
+THROUGHPUT_MESSAGES_EACH = 20
+THROUGHPUT_TRIALS = 3
+
+now = time.perf_counter
+RESULTS: list[dict] = []
 
 
-# ---------- small helpers ----------
-def percentile(values, p):
-    ordered = sorted(values)
-    return ordered[max(0, int(round(p * len(ordered))) - 1)]
+# ---------- helpers ----------
+def check(r, what: str):
+    """Fail with the server's own explanation instead of a bare status code."""
+    if r.status_code >= 300:
+        raise RuntimeError(f"{what} failed: {r.status_code} {r.text}")
 
 
-def summary(values):
-    return (len(values), statistics.mean(values), statistics.median(values),
-            percentile(values, 0.95), min(values), max(values))
+def summarize(experiment: str, setting: str, values: list[float]) -> dict:
+    v = sorted(values)
+    row = {
+        "experiment": experiment, "setting": setting, "n": len(v),
+        "mean": statistics.mean(v), "median": statistics.median(v),
+        "p95": v[min(len(v) - 1, int(0.95 * len(v)))],
+        "min": v[0], "max": v[-1],
+        "stdev": statistics.stdev(v) if len(v) > 1 else 0.0,
+    }
+    RESULTS.append(row)
+    return row
 
 
-def print_table(title, rows):
-    print(f"\n### {title}")
-    print("| Case | Samples | Mean (ms) | Median (ms) | P95 (ms) | Min (ms) | Max (ms) |")
-    print("|---|---|---|---|---|---|---|")
-    for name, values in rows:
-        n, mean, median, p95, low, high = summary(values)
-        print(f"| {name} | {n} | {mean:.2f} | {median:.2f} | {p95:.2f} | {low:.2f} | {high:.2f} |")
-
-
-def auth(user):
+def auth(user: dict) -> dict:
     return {"Authorization": f"Bearer {user['token']}"}
 
 
-def body(conv, text):
-    return {"client_message_id": str(uuid.uuid4()), "conversation_id": conv, "content": text}
+async def make_user(http, prefix: str) -> dict:
+    name = f"{prefix}_{uuid.uuid4().hex[:6]}"
+    r = await http.post("/api/register", json={"username": name, "password": PASSWORD})
+    check(r, "register")
+    r = await http.post("/api/login", json={"username": name, "password": PASSWORD})
+    check(r, "login")
+    body = r.json()
+    return {"name": name, "token": body["token"], "id": body["user_id"]}
 
 
-async def make_user(http, prefix):
-    username = f"{prefix}_{uuid.uuid4().hex[:8]}"
-    r = await http.post("/api/register", json={"username": username, "password": PASSWORD})
-    r.raise_for_status()
-    r = await http.post("/api/login", json={"username": username, "password": PASSWORD})
-    r.raise_for_status()
-    data = r.json()
-    return {"id": data["user_id"], "name": username, "token": data["token"]}
+def conv_id_of(body: dict) -> int:
+    for key in ("conversation_id", "id", "group_id"):
+        if key in body:
+            return body[key]
+    nested = body.get("conversation") or body.get("group")
+    if isinstance(nested, dict):
+        return conv_id_of(nested)
+    raise RuntimeError(f"Cannot find the conversation id in: {body}")
 
 
-class WsClient:
-    """One WebSocket connection with a background reader, so incoming frames never pile up."""
+async def private_conv(http, creator: dict, other: dict) -> int:
+    payload = {"type": "private", "with_user_id": other["id"]}
+    r = await http.post("/api/conversations", json=payload, headers=auth(creator))
+    check(r, "create private conversation")
+    return conv_id_of(r.json())
 
-    def __init__(self, user):
+
+async def make_group(http, owner: dict, members: list[dict], name: str) -> int:
+    ids = [m["id"] for m in members]
+    if owner["id"] not in ids:
+        ids.append(owner["id"])  # harmless if create_group adds the creator itself
+    r = await http.post("/api/groups", json={"name": name, "member_ids": ids},
+                        headers=auth(owner))
+    check(r, "create group")
+    return conv_id_of(r.json())
+
+
+class WSClient:
+    """One WebSocket connection with a listener and a 4-second heartbeat."""
+
+    def __init__(self, user: dict):
         self.user = user
         self.ws = None
-        self.task = None
-        self.acks = {}   # client_message_id -> future resolved with the arrival time of the ACK
-        self.inbox = {}  # message content -> future resolved with the arrival time of the NEW_MESSAGE
+        self.msg_waiters: dict[str, asyncio.Future] = {}
+        self.ack_waiters: dict[str, asyncio.Future] = {}
+        self.tasks: list[asyncio.Task] = []
 
-    async def connect(self):
+    async def open(self) -> "WSClient":
         self.ws = await websockets.connect(f"{WS_BASE}/ws?token={self.user['token']}")
-        self.task = asyncio.create_task(self._read())
+        self.tasks = [asyncio.create_task(self._listen()), asyncio.create_task(self._ping())]
+        return self
 
-    async def _read(self):
+    async def _listen(self):
         try:
             async for raw in self.ws:
+                t = now()
                 m = json.loads(raw)
-                now = time.perf_counter()
-                if m.get("type") == "ACK":
-                    self._resolve(self.acks, m["client_message_id"], now)
-                elif m.get("type") == "NEW_MESSAGE":
-                    self._resolve(self.inbox, m["content"], now)
-        except websockets.exceptions.ConnectionClosed:
+                kind = m.get("type")
+                if kind == "NEW_MESSAGE":
+                    fut = self.msg_waiters.pop(m.get("content"), None)
+                    if fut and not fut.done():
+                        fut.set_result(t)
+                elif kind == "ACK":
+                    fut = self.ack_waiters.pop(m.get("client_message_id"), None)
+                    if fut and not fut.done():
+                        fut.set_result(t)
+                elif kind == "ERROR":
+                    print("  server error:", m)
+        except Exception:
             pass
 
-    @staticmethod
-    def _resolve(table, key, now):
-        fut = table.get(key)
-        if fut and not fut.done():
-            fut.set_result(now)
+    async def _ping(self):
+        try:
+            while True:
+                await asyncio.sleep(4)
+                await self.ws.send(json.dumps({"type": "PING"}))
+        except Exception:
+            pass
 
-    def expect(self, text):
-        """Start waiting for a message with this exact content (call BEFORE it is sent)."""
+    def expect_message(self, content: str) -> asyncio.Future:
         fut = asyncio.get_running_loop().create_future()
-        self.inbox[text] = fut
+        self.msg_waiters[content] = fut
         return fut
 
-    async def send(self, conv, text):
-        """Send one message; returns (time it was sent, future resolved when its ACK arrives)."""
+    async def send(self, conv: int, content: str) -> asyncio.Future:
+        """Sends a message; the returned future resolves when the ACK arrives."""
         cid = str(uuid.uuid4())
         fut = asyncio.get_running_loop().create_future()
-        self.acks[cid] = fut
-        t0 = time.perf_counter()
+        self.ack_waiters[cid] = fut
         await self.ws.send(json.dumps({"type": "SEND_MESSAGE", "client_message_id": cid,
-                                       "conversation_id": conv, "content": text}))
-        return t0, fut
+                                       "conversation_id": conv, "content": content}))
+        return fut
 
     async def close(self):
-        await self.ws.close()
-        await self.task
+        for t in self.tasks:
+            t.cancel()
+        try:
+            await self.ws.close()
+        except Exception:
+            pass
 
 
-# ---------- 1. ACK latency: WebSocket vs HTTP ----------
-async def bench_ack_latency(http, alice, conv):
-    ws = WsClient(alice)
-    await ws.connect()
-    ws_times = []
-    for _ in range(SAMPLES):
-        t0, fut = await ws.send(conv, PAYLOAD)
-        ws_times.append((await asyncio.wait_for(fut, 10) - t0) * 1000)
-    await ws.close()
-
-    http_times = []
-    for _ in range(SAMPLES):
-        t0 = time.perf_counter()
-        r = await http.post("/api/messages", headers=auth(alice), json=body(conv, PAYLOAD))
-        http_times.append((time.perf_counter() - t0) * 1000)
-        r.raise_for_status()
-    return ws_times, http_times
+def new_content(tag: str) -> str:
+    return f"{tag}-{uuid.uuid4().hex[:8]}-{PAYLOAD}"
 
 
-# ---------- 2. Delivery latency: sender -> recipient ----------
-async def bench_delivery(http, alice, bob, conv):
-    sender, receiver = WsClient(alice), WsClient(bob)
-    await sender.connect()
-    await receiver.connect()
-    ws_times = []
-    for i in range(SAMPLES):
-        text = f"ws-{i}-{uuid.uuid4().hex}"
-        arrived = receiver.expect(text)
-        t0, ack = await sender.send(conv, text)
-        ws_times.append((await asyncio.wait_for(arrived, 10) - t0) * 1000)
-        await asyncio.wait_for(ack, 10)
-    await sender.close()
-    await receiver.close()
-
-    warmup = await http.post("/api/messages", headers=auth(alice), json=body(conv, "warm-up"))
-    cursor = warmup.json()["message_id"]
-
-    async def timed_poll(since):
-        r = await http.get("/api/sync", params={"last_message_id": since}, headers=auth(bob))
-        return r, time.perf_counter()
-
-    http_times = []
-    for i in range(SAMPLES):
-        poll = asyncio.create_task(timed_poll(cursor))
-        await asyncio.sleep(0.05)  # let the poll reach the server and start waiting
-        t0 = time.perf_counter()
-        r = await http.post("/api/messages", headers=auth(alice), json=body(conv, f"http-{i}"))
-        r.raise_for_status()
-        response, t1 = await asyncio.wait_for(poll, 30)
-        messages = response.json()["messages"]
-        if messages:
-            http_times.append((t1 - t0) * 1000)
-            cursor = max(m["message_id"] for m in messages)
-    return ws_times, http_times
+# ---------- experiment 1: latency, WebSocket vs HTTP ----------
+async def latency_ws(a: dict, b: dict, conv: int) -> list[float]:
+    A, B = await WSClient(a).open(), await WSClient(b).open()
+    values = []
+    try:
+        for i in range(WARMUP + LATENCY_SAMPLES):
+            content = new_content("ws")
+            fut = B.expect_message(content)
+            t0 = now()
+            await A.send(conv, content)
+            t1 = await asyncio.wait_for(fut, 10)
+            if i >= WARMUP:
+                values.append((t1 - t0) * 1000)
+    finally:
+        await A.close()
+        await B.close()
+    return values
 
 
-# ---------- 3. Scalability: many simultaneous WebSocket clients ----------
-async def bench_scalability(http, users):
-    results = []
-    for n in CLIENT_COUNTS:
-        members = users[:n]
-        r = await http.post("/api/groups", headers=auth(members[0]),
-                            json={"name": f"bench-{n}", "member_ids": [u["id"] for u in members[1:]]})
-        r.raise_for_status()
-        conv = r.json()["conversation_id"]
+async def latency_http(http, a: dict, b: dict, conv: int) -> list[float]:
+    waiting: dict[str, asyncio.Future] = {}
 
-        clients = [WsClient(u) for u in members]
-        for c in clients:
-            await c.connect()
+    async def poll():
+        last = 0
+        while True:
+            r = await http.get("/api/sync", params={"last_message_id": last},
+                               headers=auth(b), timeout=35)
+            t = now()
+            check(r, "sync")
+            body = r.json()
+            msgs = body.get("messages", []) if isinstance(body, dict) else body
+            for m in msgs:
+                last = max(last, m["message_id"])
+                fut = waiting.pop(m["content"], None)
+                if fut and not fut.done():
+                    fut.set_result(t)
 
-        async def run(c):
-            latencies = []
-            for _ in range(MESSAGES_PER_CLIENT):
-                t0, fut = await c.send(conv, PAYLOAD)
-                latencies.append((await asyncio.wait_for(fut, 30) - t0) * 1000)
-            return latencies
+    task = asyncio.create_task(poll())
+    values = []
+    try:
+        for i in range(WARMUP + LATENCY_SAMPLES):
+            content = new_content("http")
+            fut = asyncio.get_running_loop().create_future()
+            waiting[content] = fut
+            t0 = now()
+            r = await http.post("/api/messages", headers=auth(a), json={
+                "client_message_id": str(uuid.uuid4()),
+                "conversation_id": conv, "content": content})
+            check(r, "send message")
+            t1 = await asyncio.wait_for(fut, 10)
+            if i >= WARMUP:
+                values.append((t1 - t0) * 1000)
+    finally:
+        task.cancel()
+    return values
 
-        start = time.perf_counter()
-        per_client = await asyncio.gather(*(run(c) for c in clients))
-        elapsed = time.perf_counter() - start
-        for c in clients:
+
+# ---------- experiment 2: throughput ----------
+async def throughput(http, pool: list[dict], clients_n: int) -> float:
+    sink, senders = pool[0], pool[1:1 + clients_n]
+    convs = [await private_conv(http, s, sink) for s in senders]
+    S = await WSClient(sink).open()
+    clients = [await WSClient(s).open() for s in senders]
+
+    async def worker(cl: WSClient, conv: int):
+        for _ in range(THROUGHPUT_MESSAGES_EACH):
+            fut = await cl.send(conv, new_content("tp"))
+            await asyncio.wait_for(fut, 10)  # next send only after the ACK
+
+    try:
+        t0 = now()
+        await asyncio.gather(*(worker(c, cv) for c, cv in zip(clients, convs)))
+        elapsed = now() - t0
+    finally:
+        for c in clients + [S]:
             await c.close()
+    return clients_n * THROUGHPUT_MESSAGES_EACH / elapsed
 
-        latencies = [x for part in per_client for x in part]
-        results.append((n, len(latencies), len(latencies) / elapsed, latencies))
-    return results
+
+# ---------- experiment 3: private vs group ----------
+async def group_latency(http, pool: list[dict], size: int) -> list[float]:
+    owner, members = pool[0], pool[1:size]
+    conv = await make_group(http, owner, members, f"bench group {size}")
+    O = await WSClient(owner).open()
+    R = [await WSClient(m).open() for m in members]
+    values = []
+    try:
+        for i in range(WARMUP + GROUP_SAMPLES):
+            content = new_content("grp")
+            futs = [r.expect_message(content) for r in R]
+            t0 = now()
+            await O.send(conv, content)
+            times = await asyncio.wait_for(asyncio.gather(*futs), 10)
+            if i >= WARMUP:
+                values.append((max(times) - t0) * 1000)  # until the LAST member has it
+    finally:
+        for c in [O] + R:
+            await c.close()
+    return values
+
+
+# ---------- output ----------
+def print_tables():
+    def table(title, names, unit):
+        print(f"\n### {title}\n")
+        print(f"| Setting | n | Mean ({unit}) | Median | 95th pct | Min | Max | Std dev |")
+        print("|---|---|---|---|---|---|---|---|")
+        for r in RESULTS:
+            if r["experiment"] in names:
+                print(f"| {r['setting']} | {r['n']} | {r['mean']:.2f} | {r['median']:.2f} | "
+                      f"{r['p95']:.2f} | {r['min']:.2f} | {r['max']:.2f} | {r['stdev']:.2f} |")
+
+    table("Delivery latency (sender to receiver)", {"latency"}, "ms")
+    table("Throughput (messages per second, mean over trials)", {"throughput"}, "msg/s")
+    table("Delivery completion time (until last member has the message)", {"group"}, "ms")
+
+    out = Path(__file__).resolve().parent.parent / "docs" / "performance_results.csv"
+    out.parent.mkdir(exist_ok=True)
+    with open(out, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=list(RESULTS[0].keys()))
+        w.writeheader()
+        w.writerows(RESULTS)
+    print(f"\nRaw results saved to {out}")
 
 
 async def main():
-    async with httpx.AsyncClient(base_url=BASE, timeout=60) as http:
-        print("Creating users (password hashing makes this take a few seconds)...")
-        users = await asyncio.gather(*(make_user(http, f"bench{i}") for i in range(max(CLIENT_COUNTS))))
-        alice, bob = users[0], users[1]
-        r = await http.post("/api/conversations", headers=auth(alice),
-                            json={"type": "private", "with_user_id": bob["id"]})
-        r.raise_for_status()
-        conv = r.json()["conversation_id"]
+    print(f"Benchmarking {BASE}")
+    async with httpx.AsyncClient(base_url=BASE, timeout=40) as http:
+        print("Creating 9 users (password hashing is slow on purpose, please wait)...")
+        pool = [await make_user(http, f"bench{i}") for i in range(9)]
+        a, b = pool[0], pool[1]
+        conv = await private_conv(http, a, b)
 
-        print(f"Setup: {len(PAYLOAD)}-character messages, {SAMPLES} samples per protocol, "
-              f"client and server on the same machine.")
+        print("Experiment 1: latency, WebSocket...")
+        summarize("latency", "WebSocket, 1 sender, 1 receiver",
+                  await latency_ws(a, b, conv))
+        print("Experiment 1: latency, HTTP long polling...")
+        summarize("latency", "HTTP long polling, 1 sender, 1 receiver",
+                  await latency_http(http, a, b, conv))
 
-        ws_t, http_t = await bench_ack_latency(http, alice, conv)
-        print_table("1. Time until the sender receives its ACK", [("WebSocket", ws_t), ("HTTP POST", http_t)])
+        for c in (2, 4, 8):
+            print(f"Experiment 2: throughput with {c} concurrent senders...")
+            trials = [await throughput(http, pool, c) for _ in range(THROUGHPUT_TRIALS)]
+            summarize("throughput", f"WebSocket, {c} senders "
+                      f"({c * THROUGHPUT_MESSAGES_EACH} msgs per trial)", trials)
 
-        ws_t, http_t = await bench_delivery(http, alice, bob, conv)
-        print_table("2. Delivery latency, sender to recipient",
-                    [("WebSocket push", ws_t), ("HTTP long poll", http_t)])
+        print("Experiment 3: private vs group...")
+        summarize("group", "Private chat (1 recipient), WebSocket",
+                  await latency_ws(a, b, conv))
+        for size in (3, 5):
+            summarize("group", f"Group of {size} ({size - 1} recipients), WebSocket",
+                      await group_latency(http, pool, size))
 
-        rows = await bench_scalability(http, users)
-        print(f"\n### 3. Scalability ({MESSAGES_PER_CLIENT} messages per client, one group, WebSocket)")
-        print("| Clients | Messages | Throughput (msg/s) | Mean ACK (ms) | P95 ACK (ms) |")
-        print("|---|---|---|---|---|")
-        for n, total, rate, lat in rows:
-            print(f"| {n} | {total} | {rate:.1f} | {statistics.mean(lat):.2f} | {percentile(lat, 0.95):.2f} |")
-        print("\nBenchmark completed.")
+    print_tables()
 
 
 if __name__ == "__main__":

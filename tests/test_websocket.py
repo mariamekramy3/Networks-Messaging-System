@@ -28,7 +28,7 @@ def auth_header(user: dict) -> dict:
 
 
 def private_conversation(creator: dict, other: dict) -> int:
-    r = client.post("/api/conversations", json={"with_user_id": other["user_id"]},
+    r = client.post("/api/conversations", json={"type": "private", "with_user_id": other["user_id"]},
                     headers=auth_header(creator))
     assert r.status_code in (200, 201), r.text
     body = r.json()
@@ -182,11 +182,12 @@ def test_message_is_persisted_in_history(alice, conv_ab):
     assert "persisted text 42" in r.text
 
 
-# ---------- groups (needs Student 4's group_service) ----------
+# ---------- groups ----------
 def test_group_message_reaches_all_members(alice, bob, carol):
-    group_service = pytest.importorskip("server.group_service")
-    group_id = group_service.create_group(
-        alice["user_id"], "test group", [bob["user_id"], carol["user_id"]])
+    r = client.post("/api/groups", headers=auth_header(alice),
+                    json={"name": "test group", "member_ids": [bob["user_id"], carol["user_id"]]})
+    assert r.status_code == 201, r.text
+    group_id = r.json()["conversation_id"]
     with connect(alice) as ws_a, connect(bob) as ws_b, connect(carol) as ws_c:
         send(ws_a, group_id, "hello group")
         assert ws_a.receive_json()["type"] == "ACK"
